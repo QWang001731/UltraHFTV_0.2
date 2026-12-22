@@ -57,6 +57,8 @@ class Memory_pool
             head=head->next;
             return ret;
         }
+
+        cerr<<"memory pool exhausted\n";
         return nullptr;
     }
 
@@ -66,6 +68,7 @@ class Memory_pool
 
         node->next = head;
         head = node;
+        
         return;
     }
     

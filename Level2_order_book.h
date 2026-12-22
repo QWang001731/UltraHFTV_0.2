@@ -14,7 +14,7 @@ enum Side
     Sell
 };
 
-struct Order {
+struct alignas(64) Order {
     uint64_t _order_id;
     uint32_t _shares;
     uint32_t _price;
@@ -22,7 +22,7 @@ struct Order {
     uint32_t _stock_id;
 };
 
-struct Price_level
+struct alignas(64)Price_level
 {
     uint32_t _shares=0;
     uint32_t _price=0;
@@ -69,7 +69,7 @@ bool Level2_Order_Book::Add_order(const uint8_t* p)
 
     Side side = p[19] == 'B' ? Side::Buy : Side::Sell;
     
-    _orders[order_id] =  Order{
+    _orders[order_id] = Order{
     order_id,
     shares,
     price,
