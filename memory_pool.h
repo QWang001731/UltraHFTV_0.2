@@ -5,15 +5,15 @@
 using namespace std;
 
 template<typename Tp>
-struct Node
+struct MemPoolNode
 {
-    Node()
+    MemPoolNode()
     {
         next=nullptr;
         data=nullptr;
     }
 
-    Node*next;
+    MemPoolNode*next;
     Tp*data;
 };
 
@@ -21,38 +21,38 @@ template<typename Tp, size_t N>
 class Memory_pool
 {
     public:
-    Node<Tp>* nodes;
+    MemPoolNode<Tp>* MemPoolNodes;
     Tp* Tps;
-    Node<Tp>* head;
-    Node<Tp>* next;
+    MemPoolNode<Tp>* head;
+    MemPoolNode<Tp>* next;
     Memory_pool()
     {
-        nodes = new Node<Tp>[N];
+        MemPoolNodes = new MemPoolNode<Tp>[N];
         Tps = new Tp[N];
         next = nullptr;
 
         for(int i=N-1;i>=0;i--)
         {
-            nodes[i].data = &Tps[i];
-            nodes[i].next = next;
-            next = &nodes[i];
+            MemPoolNodes[i].data = &Tps[i];
+            MemPoolNodes[i].next = next;
+            next = &MemPoolNodes[i];
         }
 
-        head = &nodes[0];
+        head = &MemPoolNodes[0];
     }
 
     ~Memory_pool()
     {
-        delete [] nodes;
+        delete [] MemPoolNodes;
         delete [] Tps;
     }
 
     template<typename ...Args>
-    Node<Tp>* allocate(Args... args)
+    MemPoolNode<Tp>* allocate(Args... args)
     {
         if(head != nullptr)
         {
-            Node<Tp>*ret = head;
+            MemPoolNode<Tp>*ret = head;
             construct_at(head->data, forward<Args>(args)...);
             head=head->next;
             return ret;
@@ -62,12 +62,12 @@ class Memory_pool
         return nullptr;
     }
 
-    void deallocate(Node<Tp>*node)
+    void deallocate(MemPoolNode<Tp>*MemPoolNode)
     {
-        destroy_at(node->data);
+        destroy_at(MemPoolNode->data);
 
-        node->next = head;
-        head = node;
+        MemPoolNode->next = head;
+        head = MemPoolNode;
         
         return;
     }

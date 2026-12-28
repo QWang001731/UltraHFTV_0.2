@@ -1,64 +1,64 @@
-#include<cstdint>
-#include<cstring>
-#include<string>
-#include<unordered_map>
-#include<map>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <unordered_map>
+#include <map>
 #include "read_big_endian_number.h"
-#include<iostream>
+#include "memory_pool.h"
+#include "flat_map.h"
+#include "flatBookSide.h"
+#include <iostream>
+#pragma  once
 
-#pragma once
-
-enum Side
+enum class Side:uint8_t
 {
     Buy,
     Sell
 };
 
-struct alignas(64) Order {
-    uint64_t _order_id;
-    uint32_t _shares;
-    uint32_t _price;
-    Side _side;
-    uint32_t _stock_id;
-};
-
-struct alignas(64)Price_level
+struct  Order 
 {
-    uint32_t _shares=0;
-    uint32_t _price=0;
+    uint64_t order_id_;
+    uint32_t shares_;
+    uint32_t price_;
+    uint32_t stock_id_;
+    Side side_;
 };
 
+struct Price_level
+{
+    uint32_t shares_=0;
+    uint32_t price_=0;
+};
 
 class Level2_Order_Book
 {
-
-private:
-
-    uint32_t _stock_id;
-    std::string _symbol;
-    std::unordered_map<uint64_t,Order>_orders;
-    std::map<uint32_t,Price_level> _asks;
-    std::map<uint32_t,Price_level,std::greater<uint32_t>> _bids;
-    
-
-public:
-    Level2_Order_Book(std::string symbol, uint32_t stock_id);
-    ~Level2_Order_Book();
-    bool Add_order(const uint8_t* p);
-    bool Delete_order(const uint8_t* p);
-    bool Execute_order(const uint8_t* p);
-    bool Cancel_order(const uint8_t* p);
-    bool Replace_order(const uint8_t* p);
-    bool Validate() const;
-    void Print_summary() const;
-
+    private:
+        uint32_t stock_id_;
+        std::string symbol_;
+        Flat_map<20> orders_;
+        Memory_pool<Order, 1<<20> mem_pool;
+        FlatBookSide<false>asks_;
+        FlatBookSide<true> bids_;
+        
+    public:
+        Level2_Order_Book(std::string symbol, uint32_t stock_id);
+        ~Level2_Order_Book();
+        bool Add_order(const uint8_t* p);
+        bool Delete_order(const uint8_t* p);
+        bool Execute_order(const uint8_t* p);
+        bool Cancel_order(const uint8_t* p);
+        bool Replace_order(const uint8_t* p);
+        bool Validate() const;
+        void Print_summary() const;
 };
 
 
 Level2_Order_Book::Level2_Order_Book(std::string symbol, uint32_t stock_id)
 {
-    _symbol =std::move(symbol);
-    _stock_id = stock_id;
+    symbol_ =std::move(symbol);
+    stock_id_ = stock_id;
+
 }
 
 bool Level2_Order_Book::Add_order(const uint8_t* p)
@@ -66,27 +66,29 @@ bool Level2_Order_Book::Add_order(const uint8_t* p)
     uint64_t order_id = read_be::read_be64(p + 11);
     uint32_t shares = read_be::read_be32(p + 20);
     uint32_t price = read_be::read_be32(p + 32);
-
     Side side = p[19] == 'B' ? Side::Buy : Side::Sell;
     
-    _orders[order_id] = Order{
-    order_id,
+    MemPoolNode<Order>*order_ptr = mem_pool.allocate(order_id,
     shares,
     price,
     side,
-    _stock_id
-    };
+    stock_id_);
 
-
+    if(order_ptr == nullptr)
+    {
+        std::cerr<<"memory pool full when allocated for order_id "<< order_id <<endl;
+        return false;
+    }
+    
+    orders_.add_order(order_id, order_ptr);
+    
     if(side == Side::Buy)
     {
-        _bids[price]._shares += shares;
-
+        bids_.find_or_insert(price, shares);
     }
     else
     {
-        _asks[price]._shares += shares;
-
+        asks_.find_or_insert(price, shares);
     }
 
     return true;
@@ -94,257 +96,271 @@ bool Level2_Order_Book::Add_order(const uint8_t* p)
 
 bool Level2_Order_Book::Delete_order(const uint8_t* p)
 {
-
     uint64_t order_id = read_be::read_be64(p + 11);
-    if(_orders.find(order_id) == _orders.end())
+    MemPoolNode<Order>* node_ptr = orders_.find(order_id);
+
+    if( node_ptr == nullptr)
     {
         return false;
     }
     else
     {
-        Side side = _orders[order_id]._side;
-        uint32_t price = _orders[order_id]._price;
-        uint32_t shares = _orders[order_id]._shares;
-        _orders.erase(order_id);
-
+        Side side = node_ptr->data->side_;
+        uint32_t price = node_ptr->data->price_;
+        uint32_t shares = node_ptr->data->shares_;
+        orders_.delete_order(order_id);
+        mem_pool.deallocate(node_ptr);
+        
         if(side == Side::Buy)
         {
-            if( _bids[price]._shares <= shares )
+            MemPoolNode<Order>* NodePtr = bids_.find(price);
+            if( NodePtr->data->shares_ == shares)
             {
-                _bids.erase(price);
+                bids_.erase(price);
             }
-
             else
             {
-                _bids[price]._shares -= shares;
-
+                NodePtr->data->shares_ -= shares;
             }
         }
-        else[[likely]]
+        else
         {
-            if(_asks[price]._shares <= shares)
+            MemPoolNode<Order>* NodePtr = asks_.find(price);
+            if( NodePtr->data->shares_ == shares)
             {
-                _asks.erase(price);
+                asks_.erase(price);
             }
             else
             {
-                _asks[price]._shares -= shares;
-
+                NodePtr->data->shares_ -= shares;
             }
         }
-
         return true;
-
     }
 }
 
 bool Level2_Order_Book::Execute_order(const uint8_t *p)
 {
     uint64_t order_id = read_be::read_be64(p + 11);
-    
     uint32_t shares = read_be::read_be32(p + 19);
+    MemPoolNode<Order>* node_ptr = orders_.find(order_id);
     
-    if(_orders.find(order_id) != _orders.end())[[likely]]
-    {
-        Side side = _orders[order_id]._side;
-        uint32_t price = _orders[order_id]._price;
-        
-        if(_orders[order_id]._shares < shares)
+    if(node_ptr != nullptr)[[likely]]
+    {        
+        if(node_ptr -> data->shares_ < shares)
         {
             std::cerr<<"order ID :" <<order_id<<" execueted more shares than stored\n";
             return false;
         }
+        node_ptr -> data->shares_ -= shares;
 
-        _orders[order_id]._shares -= shares;
-        
-        if(_orders[order_id]._shares == 0)
+        if(node_ptr -> data->shares_ == 0)
         {
-            _orders.erase(order_id);
+            orders_.delete_order(order_id);
+            mem_pool.deallocate(node_ptr);
         }
+
+        Side side = node_ptr->data->side_;
+        uint32_t price = node_ptr->data->price_;
         
         if(side == Side::Buy)
         {
-            _bids[price]._shares -=shares;
-
-            if(_bids[price]._shares == 0)
-                {
-                    _bids.erase(price);
-                }
+            MemPoolNode<Order>* NodePtr = bids_.find(price);
+            if( NodePtr->data->shares_ == shares)
+            {
+                bids_.erase(price);
+            }
+            else
+            {
+                NodePtr->data->shares_ -= shares;
+            }
         }
         else
         {
-            _asks[price]._shares -= shares;
-            
-            if(_asks[price]._shares == 0)
-                {
-                    _asks.erase(price);                        
-                }
+            MemPoolNode<Order>* NodePtr = asks_.find(price);
+            if( NodePtr->data->shares_ == shares)
+            {
+                asks_.erase(price);
+            }
+            else
+            {
+                NodePtr->data->shares_ -= shares;
+            }
         }
         return true;
     }
 
     else
     {
+        std::cerr<<"order ID :" <<order_id<<" does not exist\n";
         return false;
     }
 }
 
 bool Level2_Order_Book:: Cancel_order(const uint8_t* p)
 {
-
     uint64_t order_id = read_be::read_be64(p + 11);
-    u_int32_t cancel_shares = read_be::read_be32(p + 19);
+    u_int32_t cancelshares_ = read_be::read_be32(p + 19);
+    MemPoolNode<Order>* node_ptr = orders_.find(order_id);
 
-
-    if(_orders.find(order_id) != _orders.end())[[likely]]
+    if(node_ptr != nullptr)[[likely]]
     {
+        Side side = node_ptr->data->side_;
+        uint32_t price = node_ptr->data->price_;
 
-        Side side = _orders[order_id]._side;
-        uint32_t price = _orders[order_id]._price;
-
-        if(_orders[order_id]._shares < cancel_shares)
+        if(node_ptr->data->shares_ < cancelshares_)
         {
             std::cerr<<"order ID :" <<order_id<<" cancled more shares than stored\n";
             return false;
         }
 
-        _orders[order_id]._shares -= cancel_shares;
+        node_ptr->data->shares_ -= cancelshares_;
         
-        if(_orders[order_id]._shares == 0)
+        if(node_ptr->data->shares_ == 0)
         {
-            _orders.erase(order_id);
+            orders_.erase(order_id);
         }
 
         if(side == Side::Buy)
         {
-
-            _bids[price]._shares -= cancel_shares;
-
-            if(_bids[price]._shares == 0)
+            MemPoolNode<Order>* NodePtr = bids_.find(price);
+            if( NodePtr->data->shares_ == shares)
             {
-                _bids.erase(price);
+                bids_.erase(price);
             }
-
+            else
+            {
+                NodePtr->data->shares_ -= shares;
+            }
         }
 
         else
         {
-            _asks[price]._shares -= cancel_shares;
-
-            if(_asks[price]._shares == 0)
+            MemPoolNode<Order>* NodePtr = asks_.find(price);
+            if( NodePtr->data->shares_ == shares)
             {
-                _asks.erase(price);
-
+                asks_.erase(price);
             }
-
+            else
+            {
+                NodePtr->data->shares_ -= shares;
+            }
         }
 
         return true;
-
     }
     else
     {
-
+        std::cerr<<"Cancle order : order ID " <<order_id<<" does not exist "<<endl;
         return false;
     }
 }
 
-
 bool Level2_Order_Book::Replace_order(const uint8_t *p)
 {
-
-    uint64_t original_order_id = read_be::read_be64(p + 11);
-    uint64_t new_order_id = read_be::read_be64(p + 19);
-    uint32_t new_shares = read_be::read_be32(p + 27);
-    uint32_t new_price = read_be::read_be32(p + 31);
+    uint64_t original_order_id_ = read_be::read_be64(p + 11);
+    uint64_t neworder_id_ = read_be::read_be64(p + 19);
+    uint32_t newshares_ = read_be::read_be32(p + 27);
+    uint32_t newprice_ = read_be::read_be32(p + 31);
     
-    if(_orders.find(original_order_id) != _orders.end())[[likely]]
+    OrderNode* original_node_ptr = orders_.find(original_order_id_);
+
+    if(original_node_ptr != nullptr)[[likely]]
     {
-        Side side = _orders[original_order_id]._side;
-        uint32_t original_shares = _orders[original_order_id]._shares;
-        uint32_t original_price = _orders[original_order_id]._price;
+        Side side = original_node_ptr->data->side_;
+        uint32_t originalshares_ = original_node_ptr->data->shares_;
+        uint32_t originalprice_ = original_node_ptr->data->price_;
 
-        _orders.erase(original_order_id);
+        orders_.erase(original_order_id_);
+        mem_pool.deallocate(original_node_ptr);
 
-        _orders[new_order_id] = Order{new_order_id,new_shares,new_price,side,_stock_id};
-        
         if(side == Side::Buy)
         {
-            _bids[original_price]._shares -= original_shares;
-            
-            if(_bids[original_price]._shares == 0)
+            MemPoolNode<Order>* NodePtr = bids_.find(price);
+            if( NodePtr->data->shares_ == originalshares_)
             {
-                _bids.erase(original_price);
-
+                bids_.erase(price);
             }
-
-            _bids[new_price]._shares += new_shares;
-
+            else
+            {
+                NodePtr->data->shares_ -= originalshares_;
+            }
         }
         else
         {
-            _asks[original_price]._shares -= original_shares;
-            if(_asks[original_price]._shares == 0)
+            MemPoolNode<Order>* NodePtr = asks_.find(price);
+            if( NodePtr->data->shares_ == originalshares_)
             {
-                _asks.erase(original_price);
+                asks_.erase(price);
             }
-
-            _asks[new_price]._shares += new_shares;
+            else
+            {
+                NodePtr->data->shares_ -= originalshares_;
+            }
         }
+        
+        OrderNode* newOrderNode = mem_pool.allocate(neworder_id_,newshares_,newprice_,side,stock_id_);
+        orders_.add_order(neworder_id_, newOrderNode);
 
+        if(side == Side::Buy)
+        {
+            bids_.find_or_insert(newprice_,newshares_);
+        }
+        else
+        {
+            asks_.find_or_insert(newprice_,newshares_);
+        }
         return true;
     }
-
     else
     {
+        std::cerr<<"The order ID "<<original_order_id_<<" does not refer to any order\n";
         return false;
-
     }  
-
 }
 
 
 bool Level2_Order_Book::Validate() const
 {
-    std::map<uint32_t, uint64_t> expected_asks;
-    std::map<uint32_t, uint64_t, std::greater<uint32_t>> expected_bids;
+    std::map<uint32_t, uint64_t> expectedasks_;
+    std::map<uint32_t, uint64_t, std::greater<uint32_t>> expectedbids_;
 
-    for (const auto& [order_id, order] : _orders)
+    for (const auto& [order_id, order] : orders_)
     {
-        if (order._shares == 0)
+        if (order.shares_ == 0)
             return false;
 
-        if (order._side == Side::Buy)
-            expected_bids[order._price] += order._shares;
+        if (order.side_ == Side::Buy)
+            expectedbids_[order.price_] += order.shares_;
         else
-            expected_asks[order._price] += order._shares;
+            expectedasks_[order.price_] += order.shares_;
     }
 
-    if (expected_bids.size() != _bids.size())
+    if (expectedbids_.size() != bids_.size())
         return false;
 
-    if (expected_asks.size() != _asks.size())
+    if (expectedasks_.size() != asks_.size())
         return false;
 
-    for (const auto& [price, expected_shares] : expected_bids)
+    for (const auto& [price, expectedshares_] : expectedbids_)
     {
-        auto it = _bids.find(price);
+        auto it = bids_.find(price);
 
-        if (it == _bids.end())
+        if (it == bids_.end())
             return false;
 
-        if (it->second._shares != expected_shares)
+        if (it->second.shares_ != expectedshares_)
             return false;
     }
 
-    for (const auto& [price, expected_shares] : expected_asks)
+    for (const auto& [price, expectedshares_] : expectedasks_)
     {
-        auto it = _asks.find(price);
+        auto it = asks_.find(price);
 
-        if (it == _asks.end())
+        if (it == asks_.end())
             return false;
 
-        if (it->second._shares != expected_shares)
+        if (it->second.shares_ != expectedshares_)
             return false;
     }
 
@@ -353,29 +369,29 @@ bool Level2_Order_Book::Validate() const
 
 void Level2_Order_Book::Print_summary() const
 {
-    uint64_t bid_shares = 0;
-    uint64_t ask_shares = 0;
+    uint64_t bidshares_ = 0;
+    uint64_t askshares_ = 0;
 
-    for (const auto& [price, level] : _bids)
-        bid_shares += level._shares;
+    for (const auto& [price, level] : bids_)
+        bidshares_ += level.shares_;
 
-    for (const auto& [price, level] : _asks)
-        ask_shares += level._shares;
+    for (const auto& [price, level] : asks_)
+        askshares_ += level.shares_;
 
-    std::cout << "\nOrder book summary for " << _symbol << ":\n"
-              << "Active orders: " << _orders.size() << '\n'
-              << "Bid levels: " << _bids.size()
-              << " (total shares: " << bid_shares << ")\n"
-              << "Ask levels: " << _asks.size()
-              << " (total shares: " << ask_shares << ")\n";
+    std::cout << "\nOrder book summary for " << symbol_ << ":\n"
+              << "Active orders: " << orders_.size() << '\n'
+              << "Bid levels: " << bids_.size()
+              << " (total shares: " << bidshares_ << ")\n"
+              << "Ask levels: " << asks_.size()
+              << " (total shares: " << askshares_ << ")\n";
 
     constexpr size_t SUMMARY_LEVELS = 5;
 
     std::cout << "Top bids (price, shares):\n";
     size_t levels_printed = 0;
-    for (const auto& [price, level] : _bids)
+    for (const auto& [price, level] : bids_)
     {
-        std::cout << "  " << price << ", " << level._shares << '\n';
+        std::cout << "  " << price << ", " << level.shares_ << '\n';
         if (++levels_printed == SUMMARY_LEVELS)
             break;
     }
@@ -384,9 +400,9 @@ void Level2_Order_Book::Print_summary() const
 
     std::cout << "Top asks (price, shares):\n";
     levels_printed = 0;
-    for (const auto& [price, level] : _asks)
+    for (const auto& [price, level] : asks_)
     {
-        std::cout << "  " << price << ", " << level._shares << '\n';
+        std::cout << "  " << price << ", " << level.shares_ << '\n';
         if (++levels_printed == SUMMARY_LEVELS)
             break;
     }
