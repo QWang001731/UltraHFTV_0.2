@@ -11,8 +11,8 @@
 #include <vector>
 #include <optional>
 
-constexpr uint16_t RX_RING_SIZE = 1024;
-constexpr uint16_t NUM_MBUFS = 8191;
+constexpr uint16_t RX_RING_SIZE = 4096;
+constexpr uint16_t NUM_MBUFS = 16383;
 constexpr uint16_t MBUF_CACHE_SIZE = 250;
 constexpr uint16_t BURST_SIZE = 32;
 uint64_t aapl_events = 0;
@@ -187,7 +187,7 @@ case 'U':
 }
 
 ++aapl_events;
-
+/*
 if (aapl_events % 100000 == 0)
 {
     std::cout
@@ -197,7 +197,7 @@ if (aapl_events % 100000 == 0)
 
     L2_BOOK_AAPL.Print_summary();
 }
-
+*/
 }
 
 
@@ -231,14 +231,14 @@ bool parse_moldUDP64(const uint8_t* data, size_t len)
             synchronized = false;
             ++sequence_gaps;
 
-            std::cerr
+            /*std::cerr
                 << "packet sequence mismatch: expected "
                 << *expected_seq
                 << ", received "
                 << seq
                 << ", message count "
                 << count
-                << '\n';
+                << '\n';*/
         }
         else
         {
@@ -607,29 +607,24 @@ int main(int argc, char* argv[])
     rte_eth_dev_stop(port_id);
     rte_eth_dev_close(port_id);
 
-    double tsc_hz = rte_get_tsc_hz();
-
-    std::sort(latency_sample.begin(),latency_sample.end());
-
-    std::for_each(latency_sample.begin(),latency_sample.end(),[tsc_hz](uint64_t& a)
+    if (!latency_sample.empty())
     {
-        a = static_cast<uint64_t>(static_cast<double>(a) * 1e9/ tsc_hz); 
-    });
-    
-    std::cout<<"latency of parsing mold64udp\n";
+        std::sort(latency_sample.begin(), latency_sample.end());
+        const size_t n = latency_sample.size();
+        const double tsc_hz = static_cast<double>(rte_get_tsc_hz());
+        auto pct_ns = [&](double p) -> uint64_t {
+            size_t idx = static_cast<size_t>((n - 1) * p);
+            return static_cast<uint64_t>(static_cast<double>(latency_sample[idx]) * 1e9 / tsc_hz);
+        };
 
-    std::cout<<"p50: "<<latency_sample[latency_sample.size()/2]<<" ns"<<std::endl;
+        std::cout << "latency of parsing mold64udp (n=" << n << ")\n"
+                << "p50: "     << pct_ns(0.50)    << " ns\n"
+                << "p90: "     << pct_ns(0.90)    << " ns\n"
+                << "p99: "     << pct_ns(0.99)    << " ns\n"
+                << "p99.99: "  << pct_ns(0.9999)  << " ns\n"
+                << "p99.999: " << pct_ns(0.99999) << " ns\n"
+                << "max: "     << pct_ns(1.0)     << " ns\n";
+    }
 
-    std::cout<<"p90: "<<latency_sample[7200000]<<" ns"<<std::endl;
-
-    std::cout<<"p99: " <<latency_sample[7920000]<<" ns"<<std::endl;
-
-    std::cout<<"p99.99: " <<latency_sample[7999200]<<" ns"<<std::endl;
-
-    std::cout<<"p99.999: " <<latency_sample[7999920]<<" ns"<<std::endl;
-
-    std::cout<<"max: " <<latency_sample[7999999]<<" ns"<<std::endl;
-
-    std::cout<<"totally parsed "<<counter<<" mold64udp packets"<<std::endl;
     return 0;
 }

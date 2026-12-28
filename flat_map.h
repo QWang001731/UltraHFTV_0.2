@@ -1,13 +1,15 @@
 #include <cstdint>
-#include "Level2_order_book.h"
+#include "Order.h"
 #include <vector>
 #include <cassert>
 #include "memory_pool.h"
+#pragma once
 using namespace std;
+
 struct Slot
 {
     uint64_t order_id = 0;
-    OrderNode* order = nullptr;
+    MemPoolNode<Order>* order = nullptr;
 };
 
 template<size_t capacity_log2>
@@ -24,7 +26,7 @@ class Flat_map
             mask_ = capacity_ - 1;
         }
 
-        bool add_order(uint64_t id,  OrderNode* const order)
+        bool add_order(uint64_t id,  MemPoolNode<Order>* const order)
         {
             if(size_ >= capacity_  * 7 / 10  || id == 0)
             {
@@ -51,7 +53,7 @@ class Flat_map
             return true;
         }
 
-        OrderNode* find(uint64_t id) const noexcept
+        MemPoolNode<Order>* find(uint64_t id) const noexcept
         {
             uint64_t slot_id = hash(id) & mask_;
 
@@ -105,6 +107,21 @@ class Flat_map
                 return true;
             }
             return false;
+        }
+
+        template <typename Fn>
+        void for_each(Fn&& fn) const
+        {
+            for (size_t i = 0; i < capacity_; ++i)
+            {
+                if (table_[i].order_id != 0)
+                    fn(table_[i].order_id, table_[i].order);
+            }
+        }
+
+        inline size_t size() const noexcept
+        {
+            return table_.size();
         }
 
     private:
