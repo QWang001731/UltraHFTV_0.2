@@ -65,10 +65,58 @@ struct MoldUDP64Header
 #pragma pack(pop)
 
 
-struct BufferedPacket
-{};
+#ifdef BENCH_PER_OP
+struct OpStats {
+    uint64_t count = 0;
+    uint64_t sum_cycles = 0;
+    uint64_t max_cycles = 0;
+    uint64_t buckets[32]{}; // bucket k: [2^k, 2^(k+1) - 1] cycles
 
-std::map<uint64_t, BufferedPacket> pending;
+    inline void record(uint64_t c) noexcept {
+        ++count;
+        sum_cycles += c;
+        if (c > max_cycles) max_cycles = c;
+        uint32_t b = (c == 0) ? 0u : static_cast<uint32_t>(63 - __builtin_clzll(c));
+        if (b >= 32) b = 31;
+        ++buckets[b];
+    }
+};
+
+enum OpIdx : size_t { OP_A = 0, OP_F, OP_E, OP_C, OP_X, OP_D, OP_U, OP_NUM };
+static const char* kOpNames[OP_NUM] = {"A", "F", "E", "C", "X", "D", "U"};
+static OpStats g_op_stats[OP_NUM];
+
+static void print_op_stats() {
+    const double tsc_hz = static_cast<double>(rte_get_tsc_hz());
+    auto to_ns = [tsc_hz](double cyc) { return cyc * 1e9 / tsc_hz; };
+
+    auto bucket_pct = [&](const OpStats& s, double p) -> uint64_t {
+        if (s.count == 0) return 0;
+        const uint64_t target = static_cast<uint64_t>((s.count - 1) * p);
+        uint64_t acc = 0;
+        for (int b = 0; b < 32; ++b) {
+            acc += s.buckets[b];
+            if (acc > target) {
+                return static_cast<uint64_t>(to_ns(static_cast<double>(1ULL << b)));
+            }
+        }
+        return static_cast<uint64_t>(to_ns(static_cast<double>(s.max_cycles)));
+    };
+
+    std::cout << "\nPer-op ITCH latency (approx log2 buckets, ns):\n";
+    for (size_t i = 0; i < OP_NUM; ++i) {
+        const auto& s = g_op_stats[i];
+        if (s.count == 0) continue;
+        std::cout << kOpNames[i] << " (n=" << s.count << "): "
+                  << "avg=" << static_cast<uint64_t>(to_ns(static_cast<double>(s.sum_cycles) / s.count))
+                  << "ns, p50~>=" << bucket_pct(s, 0.50)
+                  << "ns, p99~>=" << bucket_pct(s, 0.99)
+                  << "ns, p99.9~>=" << bucket_pct(s, 0.999)
+                  << "ns, max=" << static_cast<uint64_t>(to_ns(static_cast<double>(s.max_cycles)))
+                  << "ns\n";
+    }
+}
+#endif
 
 static std::string read_stock(const uint8_t* p)
 {
@@ -155,6 +203,10 @@ static void parse_ITCH_message(
         return;
     }
 
+    #ifdef BENCH_PER_OP
+    uint64_t op_t0 = rte_rdtsc();
+    #endif
+
 switch (type) {
     case 'A':
     count_A++;
@@ -191,6 +243,19 @@ case 'U':
     L2_BOOK_AAPL.Replace_order(p);
     break;
 }
+
+#ifdef BENCH_PER_OP
+    uint64_t op_c = rte_rdtsc() - op_t0;
+    switch (type) {
+        case 'A': g_op_stats[OP_A].record(op_c); break;
+        case 'F': g_op_stats[OP_F].record(op_c); break;
+        case 'E': g_op_stats[OP_E].record(op_c); break;
+        case 'C': g_op_stats[OP_C].record(op_c); break;
+        case 'X': g_op_stats[OP_X].record(op_c); break;
+        case 'D': g_op_stats[OP_D].record(op_c); break;
+        case 'U': g_op_stats[OP_U].record(op_c); break;
+    }
+#endif
 
 ++aapl_events;
 /*
@@ -652,6 +717,11 @@ int main(int argc, char* argv[])
               << "bids = " <<gap_logs[i].bids <<"\n"
               << "asks = " << gap_logs[i].asks<<"\n";
     }
+
+    #ifdef BENCH_PER_OP
+    print_op_stats();
+    #endif
+
 
     return 0;
 }
