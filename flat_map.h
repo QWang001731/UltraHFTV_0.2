@@ -121,7 +121,7 @@ class Flat_map
 
         inline size_t size() const noexcept
         {
-            return table_.size();
+            return size_;
         }
 
     private:

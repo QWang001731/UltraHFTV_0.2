@@ -13,14 +13,15 @@
 class Level2_Order_Book
 {
     private:
+
+        
+    public:
         uint32_t stock_id_;
         std::string symbol_;
         Flat_map<20> orders_;
         Memory_pool<Order, 1<<20 > mem_pool;
         FlatBookSide<false>asks_;
         FlatBookSide<true> bids_;
-        
-    public:
         Level2_Order_Book(std::string symbol, uint32_t stock_id);
         ~Level2_Order_Book();
         bool Add_order(const uint8_t* p);
@@ -106,8 +107,10 @@ bool Level2_Order_Book::Delete_order(const uint8_t* p)
 
     if (level->shares_ == shares)
     {
-        if (side == Side::Buy) bids_.erase(price);
-        else asks_.erase(price);
+        if (side == Side::Buy) 
+            bids_.erase(price);
+        else
+             asks_.erase(price);
     }
     else
     {

@@ -11,10 +11,10 @@
 #include <vector>
 #include <optional>
 
-constexpr uint16_t RX_RING_SIZE = 4096;
-constexpr uint16_t NUM_MBUFS = 16383;
-constexpr uint16_t MBUF_CACHE_SIZE = 250;
-constexpr uint16_t BURST_SIZE = 32;
+constexpr uint16_t RX_RING_SIZE = 8192;
+constexpr uint16_t NUM_MBUFS    = 32767;
+constexpr uint16_t MBUF_CACHE_SIZE = 512;
+constexpr uint16_t BURST_SIZE = 64;
 uint64_t aapl_events = 0;
 static Level2_Order_Book L2_BOOK_AAPL("AAPL",1000);
 constexpr const char* TARGET_SYMBOL = "AAPL";
@@ -40,6 +40,12 @@ std::optional<uint64_t> expected_seq;
 uint64_t fragmented_packets = 0;
 uint64_t malformed_packets  = 0;
 uint64_t sequence_gaps      = 0;
+
+struct GapRecord { uint64_t expected; uint64_t received; uint16_t count; size_t bids;size_t asks;};
+constexpr size_t MAX_GAP_LOGS = 64;
+GapRecord gap_logs[MAX_GAP_LOGS]{};
+size_t gap_log_cnt = 0;
+
 
 bool synchronized = false;
 
@@ -201,7 +207,7 @@ if (aapl_events % 100000 == 0)
 }
 
 
-bool parse_moldUDP64(const uint8_t* data, size_t len)
+bool parse_moldUDP64(const uint8_t* data, size_t len,Level2_Order_Book& L2_BOOK)
 {
     constexpr size_t MOLD_HEADER_SIZE = 20;
 
@@ -229,6 +235,11 @@ bool parse_moldUDP64(const uint8_t* data, size_t len)
         if (*expected_seq != seq)
         {
             synchronized = false;
+            // 在 parse_moldUDP64() 检测到 *expected_seq != seq 时：
+            if (gap_log_cnt < MAX_GAP_LOGS) {
+                gap_logs[gap_log_cnt++] = { *expected_seq, seq, count ,L2_BOOK.bids_.size(), L2_BOOK.asks_.size()};
+            }
+
             ++sequence_gaps;
 
             /*std::cerr
@@ -347,6 +358,7 @@ int main(int argc, char* argv[])
 {
     int ret = rte_eal_init(argc, argv);
 
+
     if (ret < 0) {
         rte_exit(EXIT_FAILURE, "EAL init failed\n");
     }
@@ -356,18 +368,15 @@ int main(int argc, char* argv[])
     }
 
     uint16_t nb_ports = rte_eth_dev_count_avail();
+    constexpr int num_of_samples = 8000000;
+    std::vector<uint64_t> latency_sample(num_of_samples, 0);
+    size_t sample_idx = 0;
 
     printf("Available ports: %u\n", nb_ports);
 
     if (nb_ports == 0) {
         rte_exit(EXIT_FAILURE, "No Ethernet ports found\n");
     }
-
-    constexpr int num_of_samples = 8000000;
-    
-    std::vector<uint64_t>latency_sample;
-    
-    latency_sample.reserve(num_of_samples);
 
     rte_mempool* mbuf_pool =
         rte_pktmbuf_pool_create(
@@ -397,6 +406,10 @@ int main(int argc, char* argv[])
     if (ret < 0) {
         rte_exit(EXIT_FAILURE, "Cannot configure port\n");
     }
+
+    rte_eth_dev_info dev_info{};
+    rte_eth_dev_info_get(port_id, &dev_info);
+    printf("RX desc max: %u\n", dev_info.rx_desc_lim.nb_max);
 
     //fill the Rx queue and associate the queue with mbuf_pool, so that PMD can fill the ring with IOVA of the
     // data buffer that free mbuf is pointing to
@@ -556,7 +569,7 @@ int main(int argc, char* argv[])
             counter++;
             uint64_t t0=rte_get_tsc_cycles();
             
-            ret = parse_moldUDP64(mold, mold_len);
+            ret = parse_moldUDP64(mold, mold_len, L2_BOOK_AAPL);
 
             uint64_t t1=rte_get_tsc_cycles();
 
@@ -565,9 +578,9 @@ int main(int argc, char* argv[])
                 std::cerr << "Bad MoldUDP64 packet\n";
             }
 
-            if(latency_sample.size() < num_of_samples)
+            if (sample_idx < num_of_samples)
             {
-                latency_sample.push_back(t1 - t0);
+                latency_sample[sample_idx++] = t1 - t0;
             }
 
             rte_pktmbuf_free(m);
@@ -603,6 +616,10 @@ int main(int argc, char* argv[])
         << "Fragmented packets: " << fragmented_packets << '\n';
 
     L2_BOOK_AAPL.Print_summary();
+    if(L2_BOOK_AAPL.Validate())
+    {
+        std::cout<<"validation success\n";
+    }
 
     rte_eth_dev_stop(port_id);
     rte_eth_dev_close(port_id);
@@ -624,6 +641,16 @@ int main(int argc, char* argv[])
                 << "p99.99: "  << pct_ns(0.9999)  << " ns\n"
                 << "p99.999: " << pct_ns(0.99999) << " ns\n"
                 << "max: "     << pct_ns(1.0)     << " ns\n";
+    }
+
+    for (size_t i = 0; i < gap_log_cnt; ++i) 
+    {
+    std::cout << "Gap[" << i << "]: expected=" << gap_logs[i].expected
+              << " received=" << gap_logs[i].received
+              << " lost_msgs=" << (gap_logs[i].received - gap_logs[i].expected)
+              << " count=" << gap_logs[i].count << '\n'
+              << "bids = " <<gap_logs[i].bids <<"\n"
+              << "asks = " << gap_logs[i].asks<<"\n";
     }
 
     return 0;
