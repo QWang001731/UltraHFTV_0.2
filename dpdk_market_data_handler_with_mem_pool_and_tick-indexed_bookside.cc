@@ -10,6 +10,8 @@
 #include "read_big_endian_number.h"
 #include <vector>
 #include <optional>
+#include <fcntl.h>
+#include <unistd.h>
 
 constexpr uint16_t RX_RING_SIZE = 8192;
 constexpr uint16_t NUM_MBUFS    = 32767;
@@ -421,6 +423,14 @@ bool parse_moldUDP64(const uint8_t* data, size_t len,Level2_Order_Book& L2_BOOK)
 
 int main(int argc, char* argv[])
 {
+    int pm_qos_fd = open("/dev/cpu_dma_latency", O_WRONLY);
+    if (pm_qos_fd >= 0) 
+    {
+        int32_t target = 0;
+        (void)write(pm_qos_fd, &target, sizeof(target));
+        // 保持 pm_qos_fd 打开，直到程序退出再 close(pm_qos_fd)
+    }
+
     int ret = rte_eal_init(argc, argv);
 
 
@@ -721,7 +731,6 @@ int main(int argc, char* argv[])
     #ifdef BENCH_PER_OP
     print_op_stats();
     #endif
-
 
     return 0;
 }
