@@ -46,7 +46,21 @@ flowchart LR
 
 V1.1 → V1.5: P99 -18.5% | P99.99 -83.5% | P99.999 -86.8% | Max -96.5% (out of 8,244,737 total RX packets, 0 drops, 0 sequence gaps).
 
+- Benchmark Methodology & Testbed
+    - Hardware specification :
+    - CPU isolation and run-time configuration:
+    - Compilation flag :
 
+- Build & Run :
+
+
+  ## Roadmap
+- [x] V1.1–V1.2: DPDK zero-copy RX, `Flat_map` + `Memory_pool`
+- [x] V1.3–V1.5: CPU isolation, `TickBookSide` O(1) bitmap, PM-QoS + `SCHED_FIFO`
+- [ ] V1.6: Lock-free `SPSCQueue` & MoldUDP64 gap recovery (mock rewind server)
+- [ ] V1.7: Isolated Strategy Engine & end-to-end Tick-to-Trade latency
+
+  
 
 
 
