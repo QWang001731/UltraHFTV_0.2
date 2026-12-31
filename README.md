@@ -33,6 +33,8 @@ flowchart LR
 
     
 - Iterative Optimization & Benchmarks
+
+  
 | Version | P50 (ns) | P90 (ns) | P99 (ns) | P99.99 (ns) | P99.999 (ns) | Max (ns) | imissed / Gaps | Samples |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: |
 | V1.1 Baseline | 315 | 492 | 828 | 12,964 | 26,168 | 685,262 | — | 8,000,000 |
