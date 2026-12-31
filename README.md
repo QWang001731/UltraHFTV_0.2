@@ -53,8 +53,15 @@ V1.1 → V1.5: P99 -18.5% | P99.99 -83.5% | P99.999 -86.8% | Max -96.5% (out of 
     - Compilation flag :g++ -std=c++20 -O3 -march=native -Wall -Wextra $(pkg-config --cflags --libs libdpdk)
     - Scope : Currently single-symbol (AAPL) replay; multi-symbol scaling, gap recovery, and strategy engine are tracked below.”
 ## Build & Run :
-    - run parser command : ```bash sudo chrt -f 50 ./dpdk_market_data_handler -l 6 ```
-    - packet replay command : ```bash ./itch_replay_sender 01302019.NASDAQ_ITCH50 10.10.10.2 5000 10.10.10.1 ```
+- Run parser:
+  ```bash
+  sudo chrt -f 50 ./dpdk_market_data_handler -l 6
+  ```
+- Packet replay:
+  ```bash
+  ./itch_replay_sender 01302019.NASDAQ_ITCH50 10.10.10.2 5000 10.10.10.1
+  ```
+
 <details>
 <summary>Sample Output (V1.5, 8.24M packets)</summary>
 
@@ -80,17 +87,8 @@ max: 23672 ns
 
 </details>
 
-
-
   ## Roadmap
 - [x] V1.1–V1.2: DPDK zero-copy RX, `Flat_map` + `Memory_pool`
 - [x] V1.3–V1.5: CPU isolation, `TickBookSide` O(1) bitmap, PM-QoS + `SCHED_FIFO`
 - [ ] V1.6: Lock-free `SPSCQueue` & MoldUDP64 gap recovery (mock rewind server)
 - [ ] V1.7: Isolated Strategy Engine & end-to-end Tick-to-Trade latency
-
-  
-
-
-
-
-
