@@ -47,11 +47,37 @@ flowchart LR
 V1.1 → V1.5: P99 -18.5% | P99.99 -83.5% | P99.999 -86.8% | Max -96.5% (out of 8,244,737 total RX packets, 0 drops, 0 sequence gaps).
 
 - Benchmark Methodology & Testbed
-    - Hardware specification :
-    - CPU isolation and run-time configuration:
-    - Compilation flag :
+    - Hardware specification : i7-14700K(5.6Ghz) Ubuntu 24.04.4 LTS 
+    - CPU isolation: GRUB_CMDLINE_LINUX_DEFAULT="quiet splash isolcpus=domain,6-7 nohz_full=6-7 rcu_nocbs=6-7 irqaffinity=0 "
+    - Compilation flag :g++ -std=c++20 -O3 -march=native -Wall -Wextra $(pkg-config --cflags --libs libdpdk)
 
 - Build & Run :
+    - run parser command : sudo chrt -f 50 ./dpdk_market_data_handler -l 6
+    - packet replat command : ./itch_replay_sender 01302019.NASDAQ_ITCH50 10.10.10.2 5000 10.10.10.1 
+
+<details>
+<summary>Sample Output (V1.5, 8.24M packets)</summary>
+```text
+DPDK RX stats:
+ipackets: 8244737
+ibytes:   11757056786
+imissed:  0
+ierrors:  0
+rx_nombuf:0
+
+Order book summary for AAPL:
+Active orders: 0
+validation success
+latency of parsing mold64udp (n=8000000)
+p50: 323 ns
+p90: 483 ns
+p99: 675 ns
+p99.99: 2145 ns
+p99.999: 3449 ns
+max: 23672 ns
+```
+
+</details>
 
 
   ## Roadmap
